@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>City Care Clinic - AI Receptionist</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #eef3f7; margin: 0;
+         display: flex; justify-content: center; }
+  .chat { width: 100%; max-width: 480px; height: 100vh; display: flex;
+          flex-direction: column; background: #fff; }
+  header { background: #0f766e; color: #fff; padding: 16px; font-size: 18px; }
+  header small { display: block; font-size: 12px; opacity: 0.85; margin-top: 4px; }
+  #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex;
+              flex-direction: column; gap: 10px; }
+  .msg { max-width: 80%; padding: 10px 14px; border-radius: 14px;
+         line-height: 1.4; white-space: pre-wrap; }
+  .user { align-self: flex-end; background: #0f766e; color: #fff; }
+  .bot { align-self: flex-start; background: #f1f5f9; color: #0f172a; }
+  .error { align-self: flex-start; background: #fef2f2; color: #991b1b; }
+  .tools { align-self: flex-start; font-size: 12px; color: #64748b; }
+  form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #e2e8f0; }
+  input { flex: 1; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px;
+          font-size: 15px; }
+  button { background: #0f766e; color: #fff; border: none; padding: 10px 14px;
+           border-radius: 8px; cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+</style>
+</head>
+<body>
+<div class="chat">
+  <header>City Care Clinic · AI Receptionist
+    <small>Type or tap Speak to book an appointment</small>
+  </header>
+  <div id="messages"></div>
+  <form id="form">
+    <input id="input" placeholder="Type your message..." autocomplete="off">
+    <button type="button" id="mic">🎤 Speak</button>
+    <button id="send">Send</button>
+  </form>
+</div>
+
+<script>
+  const history = [];
+  const messagesDiv = document.getElementById("messages");
+  const form = document.getElementById("form");
+  const input = document.getElementById("input");
+  const sendBtn = document.getElementById("send");
+  const micBtn = document.getElementById("mic");
+  let voiceMode = false;
+
+  function add(text, cls) {
+    const div = document.createElement("div");
+    div.className = cls;
+    div.textContent = text;
+    messagesDiv.appendChild(div);
+    messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    return div;
+  }
+
+  function speak(text) {
+    if (!voiceMode || !("speechSynthesis" in window)) return;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-IN";
+    speechSynthesis.speak(utterance);
+  }
+
+  if (location.protocol === "file:") {
+    add("This page was opened as a file, so it can't reach the server. " +
+        "Start the server and open http://127.0.0.1:8000 instead.", "msg error");
+  } else {
+    add("Hello! I'm the City Care Clinic assistant. How can I help you today?", "msg bot");
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    add(text, "msg user");
+    history.push({ role: "user", content: text });
+    sendBtn.disabled = true;
+    micBtn.disabled = true;
+    const typing = add("Typing...", "msg bot");
+
+    try {
+      const res = await fetch("/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: history })
+      });
+      const data = await res.json();
+      typing.remove();
+      if (!res.ok) {
+        throw new Error("Server returned " + res.status + ": " + JSON.stringify(data));
+      }
+      let info = data.seconds ? "Reply in " + data.seconds + "s" : "";
+      if (data.tools_used && data.tools_used.length) {
+        info += (info ? " · " : "") + "Used tools: " + data.tools_used.join(", ");
+      }
+      if (info) add(info, "tools");
+      add(data.reply, data.reply.startsWith("Error:") ? "msg error" : "msg bot");
+      history.push({ role: "assistant", content: data.reply });
+      speak(data.reply);
+    } catch (err) {
+      typing.remove();
+      add("Error: " + err.message, "msg error");
+    }
+    sendBtn.disabled = false;
+    micBtn.disabled = false;
+    input.focus();
+  });
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    micBtn.disabled = true;
+    micBtn.title = "Voice needs Chrome or Edge.";
+  } else {
+    const recognizer = new SpeechRecognition();
+    recognizer.lang = "en-IN";
+    recognizer.interimResults = false;
+
+    micBtn.addEventListener("click", () => {
+      voiceMode = true;
+      speechSynthesis.cancel();
+      micBtn.textContent = "Listening...";
+      recognizer.start();
+    });
+    recognizer.onresult = (event) => {
+      input.value = event.results[0][0].transcript;
+      form.requestSubmit();
+    };
+    recognizer.onend = () => { micBtn.textContent = "🎤 Speak"; };
+    recognizer.onerror = () => { micBtn.textContent = "🎤 Speak"; };
+  }
+</script>
+</body>
+</html>
